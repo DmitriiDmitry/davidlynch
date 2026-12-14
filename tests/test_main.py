@@ -208,6 +208,49 @@ def test_send_telegram_message_posts_payload(
     assert capsys.readouterr().out == expected_output
 
 
+def test_telegram_retries_connection_error_then_succeeds(monkeypatch, capsys):
+    monkeypatch.setattr(main, "TELEGRAM_BOT_TOKEN", "secret-token")
+    attempts = []
+    sleeps = []
+
+    def post(*args, **kwargs):
+        attempts.append(1)
+        if len(attempts) < 3:
+            raise main.requests.exceptions.ConnectionError("secret-token")
+        return StubResponse(200)
+
+    monkeypatch.setattr(main.requests, "post", post)
+    monkeypatch.setattr(main.time, "sleep", sleeps.append)
+    main.send_telegram_message("hello")
+
+    assert len(attempts) == 3
+    assert sleeps == [30, 30]
+    output = capsys.readouterr().out
+    assert "retry 1/3" in output and "retry 2/3" in output
+    assert "Message sent successfully!" in output
+    assert "secret-token" not in output
+
+
+def test_telegram_connection_failure_stops_after_three_retries(monkeypatch, capsys):
+    monkeypatch.setattr(main, "TELEGRAM_BOT_TOKEN", "secret-token")
+    attempts = []
+    sleeps = []
+
+    def post(*args, **kwargs):
+        attempts.append(1)
+        raise main.requests.exceptions.ConnectionError("secret-token")
+
+    monkeypatch.setattr(main.requests, "post", post)
+    monkeypatch.setattr(main.time, "sleep", sleeps.append)
+    with pytest.raises(RuntimeError, match="failed after 4 attempts") as exc:
+        main.send_telegram_message("hello")
+
+    assert len(attempts) == 4
+    assert sleeps == [30, 30, 30]
+    assert exc.value.__suppress_context__
+    assert "secret-token" not in str(exc.value) + capsys.readouterr().out
+
+
 def test_send_today_weather_sends_friday_sequence(monkeypatch):
     monkeypatch.setattr(main, "datetime", FixedDatetime)
     monkeypatch.setattr(main, "get_weather", lambda: "current weather")
