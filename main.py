@@ -100,7 +100,22 @@ def send_telegram_message(message):
 
     telegram_api_url = f"https://api.telegram.org/bot{bot_token}/sendMessage"
     payload = {"chat_id": TELEGRAM_CHAT_ID, "text": message, "parse_mode": "HTML"}
-    response = requests.post(telegram_api_url, data=payload)
+    for attempt in range(4):
+        try:
+            response = requests.post(telegram_api_url, data=payload)
+            break
+        except requests.exceptions.ConnectionError as error:
+            # Exception text can contain the bot token in the request URL.
+            error_type = type(error).__name__
+            if attempt == 3:
+                raise RuntimeError(
+                    f"Telegram connection failed after 4 attempts ({error_type})."
+                ) from None
+            print(
+                f"Telegram connection failed ({error_type}); "
+                f"retry {attempt + 1}/3 in 30 seconds.", flush=True
+            )
+            time.sleep(30)
 
     if response.status_code != 200:
         print("Error sending message:", response.text)
